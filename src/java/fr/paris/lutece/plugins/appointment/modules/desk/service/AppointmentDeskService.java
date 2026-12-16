@@ -41,7 +41,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.Map;
-import java.util.concurrent.locks.Lock;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
@@ -50,7 +50,8 @@ import fr.paris.lutece.plugins.appointment.business.planning.ClosingDay;
 import fr.paris.lutece.plugins.appointment.business.planning.WeekDefinition;
 import fr.paris.lutece.plugins.appointment.business.rule.ReservationRule;
 import fr.paris.lutece.plugins.appointment.business.slot.Slot;
-import fr.paris.lutece.plugins.appointment.modules.desk.util.AppointmentDeskPlugin;
+import fr.paris.lutece.plugins.appointment.business.slot.SlotHome;
+import fr.paris.lutece.plugins.appointment.exception.SlotFullException;
 import fr.paris.lutece.plugins.appointment.modules.desk.util.IncrementSlot;
 import fr.paris.lutece.plugins.appointment.modules.desk.util.IncrementingType;
 import fr.paris.lutece.plugins.appointment.service.ClosingDayService;
@@ -58,8 +59,11 @@ import fr.paris.lutece.plugins.appointment.service.ReservationRuleService;
 import fr.paris.lutece.plugins.appointment.service.SlotSafeService;
 import fr.paris.lutece.plugins.appointment.service.SlotService;
 import fr.paris.lutece.plugins.appointment.service.WeekDefinitionService;
+import fr.paris.lutece.plugins.appointment.service.event.SlotEvent;
+import fr.paris.lutece.portal.service.event.EventAction;
+import fr.paris.lutece.portal.service.event.Type.TypeQualifier;
 import fr.paris.lutece.portal.service.util.AppLogService;
-import fr.paris.lutece.util.sql.TransactionManager;
+import jakarta.enterprise.inject.spi.CDI;
 
 public class AppointmentDeskService
 {
@@ -88,65 +92,46 @@ public class AppointmentDeskService
     }
 
     /**
-     * Remove one desk from the slots of a day: each stored slot whose capacity reaches the desk loses one place. Nothing is removed when one of
-     * these slots has no free place left, since the appointments booked on it would lose their desk, nor when no slot reaches the desk. The
-     * slots are read again under their locks, so that a booking made after the screen read them is seen.
+     * Remove one desk from the slots of a day: each stored slot whose capacity reaches the desk loses one place, all of them or none. Nothing
+     * is removed when one of these slots has no free place left (its remaining places minus the places held by booking forms), since the
+     * appointments booked on it would lose their desk, nor when no slot reaches the desk. The slots are locked in the order of their ids and
+     * read again under the locks, so that a booking made after the screen read them, on any instance, is seen.
      *
      * @param listSlot
      *            the slots of the day
      * @param nDesk
      *            the number of the desk, from 1
-     * @return true when the desk is removed, false when appointments are booked on it or when no slot has this desk
+     * @return true when the desk is removed, false when appointments are booked or places held on it, or when no slot has this desk
      */
     public static boolean removeAppointmentDesk( List<Slot> listSlot, int nDesk )
     {
-        // the locks are always taken in the order of the ids of the slots
         List<Integer> listIdSlots = listSlot.stream( ).map( Slot::getIdSlot ).filter( nIdSlot -> nIdSlot != 0 ).distinct( ).sorted( )
                 .collect( Collectors.toList( ) );
-        List<Lock> listLocks = new ArrayList<>( );
-        try
-        {
-            for ( int nIdSlot : listIdSlots )
-            {
-                Lock lock = SlotSafeService.getLockOnSlot( nIdSlot );
-                lock.lock( );
-                listLocks.add( lock );
-            }
-            List<Slot> listDeskSlots = listIdSlots.stream( ).map( SlotService::findSlotById ).filter( Objects::nonNull )
-                    .filter( slot -> slot.getMaxCapacity( ) >= nDesk ).collect( Collectors.toList( ) );
-            if ( listDeskSlots.isEmpty( )
-                    || listDeskSlots.stream( ).anyMatch( slot -> Math.min( slot.getNbRemainingPlaces( ), slot.getNbPotentialRemainingPlaces( ) ) < 1 ) )
-            {
-                return false;
-            }
-            for ( Slot slot : listDeskSlots )
-            {
-                changeCapacity( slot.getIdSlot( ), -1, Integer.MAX_VALUE );
-            }
-            return true;
-        }
-        finally
-        {
-            for ( int i = listLocks.size( ) - 1; i >= 0; i-- )
-            {
-                listLocks.get( i ).unlock( );
-            }
-        }
+        return changeCapacity( listIdSlots, -1, -1, slot -> slot.getMaxCapacity( ) >= nDesk );
     }
 
     /**
-     * Close one desk on each slot: the capacity of the slot, as stored, loses one place. A slot of the typical week not
-     * stored yet is created first.
+     * Close one desk on each slot: the capacity of the slot, as stored, loses one place when the slot has a free place (its remaining
+     * places minus the places held by booking forms); a slot without free place keeps its desk, since an appointment booked on it would
+     * lose its desk. Since 2.1.0 (LUT-32856) a desk is never closed on a full slot: closing it no longer overbooks the slot. The result is
+     * partial by design: each slot is changed in its own short transaction (lock of the slot, guarded update). A slot of the typical week
+     * not stored yet is created first.
      * 
      * @param listSlot
      *            the slots, as the desk screen sends them
+     * @return the slots whose desk is not closed, for lack of a free place
      */
-    public static void closeAppointmentDesk( List<Slot> listSlot )
+    public static List<Slot> closeAppointmentDesk( List<Slot> listSlot )
     {
+        List<Slot> listNotClosed = new ArrayList<>( );
         for ( Slot slot : listSlot )
         {
-            changeCapacity( storedSlot( slot, -1 ), -1, Integer.MAX_VALUE );
+            if ( !changeCapacity( List.of( storedSlot( slot, -1 ) ), -1, -1, stored -> true ) )
+            {
+                listNotClosed.add( slot );
+            }
         }
+        return listNotClosed;
     }
 
     /**
@@ -155,16 +140,19 @@ public class AppointmentDeskService
      *
      * @param listSlot
      *            the slots, as the desk screen sends them
+     * @return the slots whose desk is not opened, already at the number of desks of the day
      */
-    public static void openAppointmentDesk( List<Slot> listSlot )
+    public static List<Slot> openAppointmentDesk( List<Slot> listSlot )
     {
         Map<String, Integer> mapDesks = new HashMap<>( );
+        List<Slot> listNotOpened = new ArrayList<>( );
         for ( Slot slot : listSlot )
         {
             LocalDate day = slot.getStartingDateTime( ).toLocalDate( );
             int nDesks = mapDesks.computeIfAbsent( slot.getIdForm( ) + "/" + day, k -> getNumberOfDesks( slot.getIdForm( ), day ) );
-            openAppointmentDesk( List.of( slot ), nDesks );
+            listNotOpened.addAll( openAppointmentDesk( List.of( slot ), nDesks ) );
         }
+        return listNotOpened;
     }
 
     /**
@@ -199,18 +187,25 @@ public class AppointmentDeskService
      *            the slots, as the desk screen sends them
      * @param nMaxCapacity
      *            the number of desks of the day
+     * @return the slots whose desk is not opened, already at the number of desks of the day
      */
-    public static void openAppointmentDesk( List<Slot> listSlot, int nMaxCapacity )
+    public static List<Slot> openAppointmentDesk( List<Slot> listSlot, int nMaxCapacity )
     {
+        List<Slot> listNotOpened = new ArrayList<>( );
         if ( listSlot.isEmpty( ) || ClosingDayService.findClosingDayByIdFormAndDateOfClosingDay( listSlot.get( 0 ).getIdForm( ),
                 listSlot.get( 0 ).getStartingDateTime( ).toLocalDate( ) ) != null )
         {
-            return;
+            return listNotOpened;
         }
         for ( Slot slot : listSlot )
         {
-            changeCapacity( storedSlot( slot, 1 ), 1, nMaxCapacity );
+            // one short transaction per slot: the guarded update max_capacity + 1 <= number of desks
+            if ( !changeCapacity( List.of( storedSlot( slot, 1 ) ), 1, nMaxCapacity, stored -> true ) )
+            {
+                listNotOpened.add( slot );
+            }
         }
+        return listNotOpened;
     }
 
     /**
@@ -238,52 +233,62 @@ public class AppointmentDeskService
     }
 
     /**
-     * Add a number of places to the capacity of a stored slot, under its lock, keeping the capacity between 0 and a
-     * maximum. Only the capacity and the remaining places change: every other value is the stored one.
+     * Add a number of places to the capacity of stored slots, all of them or none, with the protocol of the plugin: the slots locked in the
+     * order of their ids, read again under the locks, then a guarded update each (SlotHome.adjustCapacity). A place is added only up to the
+     * ceiling, a place is removed only when the slot has a free place. Only the capacity, the remaining places, the opening (a desk opened
+     * opens the slot) and the specific flag change. The events are fired after the commit.
      * 
-     * @param nIdSlot
-     *            the id of the stored slot
+     * @param listIdSlot
+     *            the ids of the stored slots
      * @param nDelta
      *            the places to add, negative to remove
-     * @param nMaxCapacity
-     *            the highest capacity allowed
+     * @param nCeiling
+     *            the highest capacity allowed when places are added
+     * @param filter
+     *            the slots, read under the locks, to change; the others are left as they are
+     * @return true when every slot kept by the filter is changed (at least one), false when nothing is changed
      */
-    private static void changeCapacity( int nIdSlot, int nDelta, int nMaxCapacity )
+    private static boolean changeCapacity( List<Integer> listIdSlot, int nDelta, int nCeiling, Predicate<Slot> filter )
     {
-        Lock lock = SlotSafeService.getLockOnSlot( nIdSlot );
-        lock.lock( );
+        List<Integer> listChanged;
         try
         {
-            Slot slot = SlotService.findSlotById( nIdSlot );
-            int nCapacity = ( slot != null ) ? slot.getMaxCapacity( ) + nDelta : -1;
-            if ( nCapacity < 0 || nCapacity > nMaxCapacity )
-            {
-                return;
-            }
-            slot.setMaxCapacity( nCapacity );
-            slot.setNbPotentialRemainingPlaces( slot.getNbPotentialRemainingPlaces( ) + nDelta );
-            slot.setNbRemainingPlaces( slot.getNbRemainingPlaces( ) + nDelta );
-            if ( nDelta > 0 )
-            {
-                slot.setIsOpen( true );
-            }
-            slot.setIsSpecific( SlotService.isSpecificSlot( slot ) );
-            TransactionManager.beginTransaction( AppointmentDeskPlugin.getPlugin( ) );
-            try
-            {
-                SlotSafeService.saveSlot( slot );
-                TransactionManager.commitTransaction( AppointmentDeskPlugin.getPlugin( ) );
-            }
-            catch( Exception e )
-            {
-                TransactionManager.rollBack( AppointmentDeskPlugin.getPlugin( ) );
-                AppLogService.error( "Error changing the capacity of the slot {}", nIdSlot, e );
-            }
+            listChanged = SlotSafeService.runUnderSlotLocks( listIdSlot, lNow -> {
+                List<Integer> listIdChanged = new ArrayList<>( );
+                for ( int nIdSlot : listIdSlot )
+                {
+                    Slot slot = SlotService.findSlotById( nIdSlot );
+                    if ( slot == null || !filter.test( slot ) )
+                    {
+                        continue;
+                    }
+                    if ( !SlotHome.adjustCapacity( nIdSlot, nDelta, ( nDelta > 0 ) ? nCeiling : -1, ( nDelta < 0 ) ? -nDelta : 0, lNow ) )
+                    {
+                        throw new SlotFullException( "Capacity of the slot " + nIdSlot + " not changed by " + nDelta );
+                    }
+                    slot = SlotService.findSlotById( nIdSlot );
+                    if ( nDelta > 0 )
+                    {
+                        slot.setIsOpen( true );
+                    }
+                    slot.setIsSpecific( SlotService.isSpecificSlot( slot ) );
+                    SlotHome.update( slot );
+                    listIdChanged.add( nIdSlot );
+                }
+                return listIdChanged;
+            } );
         }
-        finally
+        catch( SlotFullException e )
         {
-            lock.unlock( );
+            AppLogService.info( "Desk not changed: {}", e.getMessage( ) );
+            return false;
         }
+        for ( int nIdSlot : listChanged )
+        {
+            CDI.current( ).getBeanManager( ).getEvent( ).select( SlotEvent.class, new TypeQualifier( EventAction.UPDATE ) )
+                    .fireAsync( new SlotEvent( nIdSlot ) );
+        }
+        return !listChanged.isEmpty( );
     }
 
     /**

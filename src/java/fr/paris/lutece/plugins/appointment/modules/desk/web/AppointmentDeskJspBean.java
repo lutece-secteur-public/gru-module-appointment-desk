@@ -67,11 +67,13 @@ import fr.paris.lutece.util.ReferenceList;
 import fr.paris.lutece.util.date.DateUtil;
 
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.ZoneId;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
+import java.util.stream.Collectors;
 import java.util.Map;
 import java.util.function.Consumer;
 
@@ -162,6 +164,10 @@ public class AppointmentDeskJspBean extends AbstractManageAppointmentDeskJspBean
     private static final String PROPERTY_MESSAGE_ERROR_INCREMENT_INVALID = "module.appointment.desk.error.increment.invalid";
     private static final String PROPERTY_MESSAGE_ERROR_REMOVE_DESK_INVALID = "module.appointment.desk.error.removeDesk.invalid";
     private static final String PROPERTY_MESSAGE_ERROR_REMOVE_DESK_BOOKED = "module.appointment.desk.error.removeDesk.booked";
+    private static final String PROPERTY_MESSAGE_WARNING_CLOSE_DESK_BOOKED = "module.appointment.desk.warning.closeDesk.booked";
+    private static final String PROPERTY_MESSAGE_WARNING_OPEN_DESK_CEILING = "module.appointment.desk.warning.openDesk.ceiling";
+    private static final DateTimeFormatter FORMATTER_SLOT = DateTimeFormatter.ofPattern( "dd/MM/yyyy HH:mm" );
+    private static final DateTimeFormatter FORMATTER_TIME = DateTimeFormatter.ofPattern( "HH:mm" );
     private static final ObjectMapper MAPPER = new ObjectMapper( ).registerModule( new JavaTimeModule( ) )
             .configure( DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false );
     private String _strContext;
@@ -266,7 +272,8 @@ public class AppointmentDeskJspBean extends AbstractManageAppointmentDeskJspBean
     }
 
     /**
-     * Close one desk on the slots the desk screen selected.
+     * Close one desk on the slots the desk screen selected. A slot without free place keeps its desk: the screen lists them, so that the
+     * agent knows which appointments are left to handle.
      *
      * @param request
      *            The Http request, whose data parameter carries the slots as JSON
@@ -275,11 +282,13 @@ public class AppointmentDeskJspBean extends AbstractManageAppointmentDeskJspBean
     @Action( value = ACTION_CLOSE_APPOINTMENTDESK, securityTokenAction = ACTION_INCREMENT_MAX_CAPACITY )
     public String docloseAppointmentDesk( HttpServletRequest request )
     {
-        return processSlots( request, AppointmentDeskService::closeAppointmentDesk );
+        return processSlots( request, listSlots -> warnSlots( PROPERTY_MESSAGE_WARNING_CLOSE_DESK_BOOKED,
+                AppointmentDeskService.closeAppointmentDesk( listSlots ) ) );
     }
 
     /**
-     * Open one desk on the slots the desk screen selected.
+     * Open one desk on the slots the desk screen selected. A slot already at the number of desks of the day is not opened: the screen lists
+     * them.
      *
      * @param request
      *            The Http request, whose data parameter carries the slots as JSON
@@ -288,7 +297,8 @@ public class AppointmentDeskJspBean extends AbstractManageAppointmentDeskJspBean
     @Action( value = ACTION_OPEN_APPOINTMENTDESK, securityTokenAction = ACTION_INCREMENT_MAX_CAPACITY )
     public String doOpenAppointmentDesk( HttpServletRequest request )
     {
-        return processSlots( request, listSlots -> AppointmentDeskService.openAppointmentDesk( listSlots ) );
+        return processSlots( request, listSlots -> warnSlots( PROPERTY_MESSAGE_WARNING_OPEN_DESK_CEILING,
+                AppointmentDeskService.openAppointmentDesk( listSlots ) ) );
     }
 
     /**
@@ -392,6 +402,26 @@ public class AppointmentDeskJspBean extends AbstractManageAppointmentDeskJspBean
         }
         operation.accept( listSlots );
         return redirectToManageAppointmentDesks( request );
+    }
+
+    /**
+     * Warn the agent of the slots an operation of the desk screen left unchanged, with their date and time
+     *
+     * @param strMessageKey
+     *            the key of the message, whose argument is the list of the slots
+     * @param listSlot
+     *            the slots left unchanged
+     */
+    private void warnSlots( String strMessageKey, List<Slot> listSlot )
+    {
+        if ( !listSlot.isEmpty( ) )
+        {
+            String strSlots = listSlot.stream( ).map( slot -> FORMATTER_SLOT.format( slot.getStartingDateTime( ) )
+                    + ( ( slot.getEndingDateTime( ) != null ) ? "-" + FORMATTER_TIME.format( slot.getEndingDateTime( ) ) : "" ) ).collect( Collectors.joining( ", " ) );
+            addWarning( I18nService.getLocalizedString( strMessageKey, new Object [ ] {
+                    strSlots
+            }, getLocale( ) ) );
+        }
     }
 
     /**

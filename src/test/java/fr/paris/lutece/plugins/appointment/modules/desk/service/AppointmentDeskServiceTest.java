@@ -45,6 +45,8 @@ import org.junit.jupiter.api.Test;
 import fr.paris.lutece.plugins.appointment.business.calendar.CalendarTemplate;
 import fr.paris.lutece.plugins.appointment.business.calendar.CalendarTemplateHome;
 import fr.paris.lutece.plugins.appointment.business.slot.Slot;
+import fr.paris.lutece.plugins.appointment.business.slot.SlotHold;
+import fr.paris.lutece.plugins.appointment.business.slot.SlotHoldHome;
 import fr.paris.lutece.plugins.appointment.business.slot.SlotHome;
 import fr.paris.lutece.plugins.appointment.service.FormService;
 import fr.paris.lutece.plugins.appointment.service.SlotService;
@@ -176,6 +178,74 @@ public class AppointmentDeskServiceTest extends LuteceTestCase
     }
 
     /**
+     * A desk whose last free place of one slot is held by a booking form is not removed, on no slot (all or none); once the hold is given
+     * back, the desk is removed from every slot
+     */
+    @Test
+    public void testRemoveADeskHeldByABookingForm( )
+    {
+        for ( int nHour : new int [ ] {
+                10, 11
+        } )
+        {
+            Slot slot = slotAt( nHour );
+            AppointmentDeskService.openAppointmentDesk( List.of( sentByTheScreen( slot, DESKS + 1 ) ), DESKS + 1 );
+        }
+        int nIdSlot10 = slotAt( 10 ).getIdSlot( );
+        setRemainingPlaces( nIdSlot10, 1 );
+        hold( nIdSlot10, 1 );
+
+        assertFalse( AppointmentDeskService.removeAppointmentDesk( daySlots( ), DESKS + 1 ) );
+        assertEquals( DESKS + 1, slotAt( 10 ).getMaxCapacity( ) );
+        assertEquals( "all or none: the other slot keeps the desk too", DESKS + 1, slotAt( 11 ).getMaxCapacity( ) );
+
+        SlotHoldHome.deleteByToken( "desk-test-session" );
+        assertTrue( AppointmentDeskService.removeAppointmentDesk( daySlots( ), DESKS + 1 ) );
+        assertEquals( DESKS, slotAt( 10 ).getMaxCapacity( ) );
+        assertEquals( 0, slotAt( 10 ).getNbRemainingPlaces( ) );
+        assertEquals( DESKS, slotAt( 11 ).getMaxCapacity( ) );
+    }
+
+    /**
+     * Closing a desk on a slot without free place keeps its desk and reports it; the other slots are closed. Behaviour change of LUT-32856:
+     * before, the desk was closed and the slot overbooked
+     */
+    @Test
+    public void testCloseADeskOnAFullSlot( )
+    {
+        Slot slot10 = slotAt( 10 );
+        AppointmentDeskService.openAppointmentDesk( List.of( sentByTheScreen( slot10, DESKS ) ), DESKS );
+        Slot slot11 = slotAt( 11 );
+        AppointmentDeskService.openAppointmentDesk( List.of( sentByTheScreen( slot11, DESKS ) ), DESKS );
+        int nIdSlot10 = slotAt( 10 ).getIdSlot( );
+        setRemainingPlaces( nIdSlot10, 0 );
+
+        List<Slot> listNotClosed = AppointmentDeskService.closeAppointmentDesk(
+                List.of( sentByTheScreen( slotAt( 10 ), DESKS - 1 ), sentByTheScreen( slotAt( 11 ), DESKS - 1 ) ) );
+        assertEquals( "the full slot is listed, with its date and time", 1, listNotClosed.size( ) );
+        assertEquals( _day.atTime( 10, 0 ), listNotClosed.get( 0 ).getStartingDateTime( ) );
+        Slot stored10 = SlotService.findSlotById( nIdSlot10 );
+        assertEquals( "the full slot keeps its desk", DESKS, stored10.getMaxCapacity( ) );
+        assertEquals( 0, stored10.getNbRemainingPlaces( ) );
+        assertEquals( DESKS - 1, slotAt( 11 ).getMaxCapacity( ) );
+    }
+
+    /**
+     * Opening a desk stops at the number of desks of the day
+     */
+    @Test
+    public void testOpenADeskStopsAtTheCeiling( )
+    {
+        Slot slot = slotAt( 10 );
+        List<Slot> listNotOpened = AppointmentDeskService.openAppointmentDesk( List.of( sentByTheScreen( slot, DESKS + 1 ) ), DESKS );
+        assertEquals( "already at the ceiling: unchanged", DESKS, slotAt( 10 ).getMaxCapacity( ) );
+        assertEquals( "and listed", 1, listNotOpened.size( ) );
+        assertTrue( AppointmentDeskService.openAppointmentDesk( List.of( sentByTheScreen( slotAt( 10 ), DESKS + 1 ) ), DESKS + 1 ).isEmpty( ) );
+        assertEquals( DESKS + 1, slotAt( 10 ).getMaxCapacity( ) );
+        assertEquals( DESKS + 1, slotAt( 10 ).getNbRemainingPlaces( ) );
+    }
+
+    /**
      * A desk number above the capacity of every slot of the day removes nothing and is not reported as removed
      */
     @Test
@@ -188,12 +258,34 @@ public class AppointmentDeskServiceTest extends LuteceTestCase
         assertEquals( DESKS + 1, slotAt( 10 ).getMaxCapacity( ) );
     }
 
+    /**
+     * Book or release places on a slot until it has the remaining places given, as bookings and cancellations do (the update of a slot no
+     * longer writes its counters)
+     */
     private static void setRemainingPlaces( int nIdSlot, int nPlaces )
     {
-        Slot slot = SlotService.findSlotById( nIdSlot );
-        slot.setNbRemainingPlaces( nPlaces );
-        slot.setNbPotentialRemainingPlaces( nPlaces );
-        SlotHome.update( slot );
+        int nToBook = SlotService.findSlotById( nIdSlot ).getNbRemainingPlaces( ) - nPlaces;
+        if ( nToBook > 0 )
+        {
+            assertTrue( SlotHome.bookPlaces( nIdSlot, nToBook, true, null, System.currentTimeMillis( ) ) );
+        }
+        else if ( nToBook < 0 )
+        {
+            SlotHome.releasePlaces( nIdSlot, -nToBook );
+        }
+    }
+
+    /**
+     * A booking form of another session holds places on a slot
+     */
+    private static void hold( int nIdSlot, int nPlaces )
+    {
+        SlotHold hold = new SlotHold( );
+        hold.setIdSlot( nIdSlot );
+        hold.setNbPlaces( nPlaces );
+        hold.setToken( "desk-test-session" );
+        hold.setExpiresAt( System.currentTimeMillis( ) + 3_600_000L );
+        SlotHoldHome.create( hold );
     }
 
     private List<Slot> daySlots( )

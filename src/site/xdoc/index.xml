@@ -61,6 +61,22 @@
                 </p>
             </subsection>
 
+            <subsection name="Changes in 2.1.0">
+                <p>
+                    <strong>Behaviour change (LUT-32856): a desk is no longer closed on a full slot.</strong>
+                    Closing a desk on a slot used to remove one place even when every place was booked: the slot became overbooked
+                    without notice, which could serve as a forced closing. Since 2.1.0, a desk is closed only on the slots that still have
+                    a free place (places neither booked nor held by a booking form being filled in). The other slots keep their desk and
+                    the Day view lists them, with their date and time, so that the agent knows which appointments are left to handle.
+                    There is no forced closing: move or cancel the appointments first. Opening a desk likewise lists the slots already at
+                    the number of desks of the day.
+                </p>
+                <p>
+                    The desks of the slots are changed with the locks of plugin-appointment 4.1.0 (rows of the slots locked in the
+                    database, guarded updates): they stay right when the site runs on several instances. Removing a desk of the day is
+                    all or none; closing or opening is done slot by slot.
+                </p>
+            </subsection>
         </section>
     </body>
 </document>

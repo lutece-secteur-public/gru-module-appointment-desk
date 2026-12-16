@@ -25,6 +25,22 @@
             <subsection name="Usage">
                 <p></p>
             </subsection>
+            <subsection name="Changements de la version 2.1.0">
+                <p>
+                    <strong>Changement de comportement (LUT-32856) : un guichet n'est plus fermé sur un créneau complet.</strong>
+                    Fermer un guichet sur un créneau retirait une place même quand toutes les places étaient réservées : le créneau
+                    passait en surréservation sans avertissement, ce qui pouvait servir de fermeture forcée. Depuis la 2.1.0, le guichet
+                    n'est fermé que sur les créneaux qui ont encore une place libre (ni réservée, ni tenue par un formulaire de réservation
+                    en cours de saisie). Les autres créneaux gardent leur guichet et la vue jour les liste, avec leur date et leur heure,
+                    pour que l'agent sache quels rendez-vous restent à traiter. Il n'y a pas de fermeture forcée : déplacer ou annuler
+                    d'abord les rendez-vous. L'ouverture d'un guichet liste de même les créneaux qui ont déjà le nombre de guichets du jour.
+                </p>
+                <p>
+                    Les guichets des créneaux sont modifiés avec les verrous de plugin-appointment 4.1.0 (lignes des créneaux verrouillées
+                    en base, mises à jour gardées) : ils restent justes quand le site tourne sur plusieurs instances. Le retrait d'un
+                    guichet de la journée se fait en tout ou rien ; la fermeture et l'ouverture, créneau par créneau.
+                </p>
+            </subsection>
         </section>
     </body>
 </document>
