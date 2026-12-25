@@ -380,7 +380,8 @@ public class AppointmentDeskJspBean extends AbstractManageAppointmentDeskJspBean
         }
         catch( JsonProcessingException | IllegalArgumentException e )
         {
-            AppLogService.error( "Error parsing the slots sent by the desk screen", e );
+            // The data comes from the browser and the user gets a message: this is not an error of the application
+            AppLogService.info( "The slots sent by the desk screen cannot be read: {}", e.getClass( ).getSimpleName( ) );
             listSlots = null;
         }
         if ( listSlots == null || listSlots.isEmpty( ) )
