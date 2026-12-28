@@ -62,11 +62,13 @@ import fr.paris.lutece.plugins.appointment.service.WeekDefinitionService;
 import fr.paris.lutece.plugins.appointment.service.event.SlotEvent;
 import fr.paris.lutece.portal.service.event.EventAction;
 import fr.paris.lutece.portal.service.event.Type.TypeQualifier;
-import fr.paris.lutece.portal.service.util.AppLogService;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import jakarta.enterprise.inject.spi.CDI;
 
 public class AppointmentDeskService
 {
+    private static final Logger LOGGER = LogManager.getLogger( );
 
     /**
      * Utility class.
@@ -280,7 +282,7 @@ public class AppointmentDeskService
         }
         catch( SlotFullException e )
         {
-            AppLogService.info( "Desk not changed: {}", e.getMessage( ) );
+            LOGGER.info( "Desk not changed: {}", e.getMessage( ) );
             return false;
         }
         for ( int nIdSlot : listChanged )

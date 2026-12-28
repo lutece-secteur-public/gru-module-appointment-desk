@@ -52,7 +52,8 @@ import fr.paris.lutece.plugins.appointment.web.AppointmentFormJspBean;
 import fr.paris.lutece.plugins.appointment.web.dto.AppointmentFilterDTO;
 import fr.paris.lutece.plugins.appointment.web.dto.AppointmentFormDTO;
 import fr.paris.lutece.plugins.appointment.web.dto.CommentDTO;
-import fr.paris.lutece.portal.service.util.AppLogService;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import fr.paris.lutece.portal.service.admin.AccessDeniedException;
 import fr.paris.lutece.portal.service.i18n.I18nService;
 import fr.paris.lutece.portal.service.mailinglist.AdminMailingListService;
@@ -100,6 +101,7 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 @Controller( controllerJsp = "ManageAppointmentDesks.jsp", controllerPath = "jsp/admin/plugins/appointment/modules/desk/", right = AppointmentFormJspBean.RIGHT_MANAGEAPPOINTMENTFORM, securityTokenEnabled = true )
 public class AppointmentDeskJspBean extends AbstractManageAppointmentDeskJspBean
 {
+    private static final Logger LOGGER = LogManager.getLogger( );
     /**
      *
      */
@@ -381,7 +383,7 @@ public class AppointmentDeskJspBean extends AbstractManageAppointmentDeskJspBean
         catch( JsonProcessingException | IllegalArgumentException e )
         {
             // The data comes from the browser and the user gets a message: this is not an error of the application
-            AppLogService.info( "The slots sent by the desk screen cannot be read: {}", e.getClass( ).getSimpleName( ) );
+            LOGGER.info( "The slots sent by the desk screen cannot be read: {}", e.getClass( ).getSimpleName( ) );
             listSlots = null;
         }
         if ( listSlots == null || listSlots.isEmpty( ) )
