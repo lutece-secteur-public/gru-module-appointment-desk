@@ -33,6 +33,8 @@
  */
 package fr.paris.lutece.plugins.appointment.modules.desk.web;
 
+import java.util.Objects;
+import fr.paris.lutece.portal.service.security.AccessLoggerConstants;
 import fr.paris.lutece.api.user.User;
 import fr.paris.lutece.plugins.appointment.business.appointment.Appointment;
 import fr.paris.lutece.plugins.appointment.business.form.Form;
@@ -284,8 +286,11 @@ public class AppointmentDeskJspBean extends AbstractManageAppointmentDeskJspBean
     @Action( value = ACTION_CLOSE_APPOINTMENTDESK, securityTokenAction = ACTION_INCREMENT_MAX_CAPACITY )
     public String docloseAppointmentDesk( HttpServletRequest request )
     {
-        return processSlots( request, listSlots -> warnSlots( PROPERTY_MESSAGE_WARNING_CLOSE_DESK_BOOKED,
-                AppointmentDeskService.closeAppointmentDesk( listSlots ) ) );
+        return processSlots( request, listSlots -> {
+            List<Slot> listNotClosed = AppointmentDeskService.closeAppointmentDesk( listSlots );
+            logDesks( "appointment.closeDesk", listSlots, listNotClosed );
+            warnSlots( PROPERTY_MESSAGE_WARNING_CLOSE_DESK_BOOKED, listNotClosed );
+        } );
     }
 
     /**
@@ -299,8 +304,11 @@ public class AppointmentDeskJspBean extends AbstractManageAppointmentDeskJspBean
     @Action( value = ACTION_OPEN_APPOINTMENTDESK, securityTokenAction = ACTION_INCREMENT_MAX_CAPACITY )
     public String doOpenAppointmentDesk( HttpServletRequest request )
     {
-        return processSlots( request, listSlots -> warnSlots( PROPERTY_MESSAGE_WARNING_OPEN_DESK_CEILING,
-                AppointmentDeskService.openAppointmentDesk( listSlots ) ) );
+        return processSlots( request, listSlots -> {
+            List<Slot> listNotOpened = AppointmentDeskService.openAppointmentDesk( listSlots );
+            logDesks( "appointment.openDesk", listSlots, listNotOpened );
+            warnSlots( PROPERTY_MESSAGE_WARNING_OPEN_DESK_CEILING, listNotOpened );
+        } );
     }
 
     /**
@@ -334,6 +342,10 @@ public class AppointmentDeskJspBean extends AbstractManageAppointmentDeskJspBean
                 SlotService.buildListSlot( nIdForm, WeekDefinitionService.findAllWeekDefinition( nIdForm ), day, day ), nDesk ) )
         {
             addError( PROPERTY_MESSAGE_ERROR_REMOVE_DESK_BOOKED, getLocale( ) );
+        }
+        else
+        {
+            logAdminAction( AccessLoggerConstants.EVENT_TYPE_DELETE, "appointment.removeDesk", Map.of( "id_form", nIdForm, "day", day.toString( ), "desk", nDesk ) );
         }
         return redirectToManageAppointmentDesks( request );
     }
@@ -405,6 +417,25 @@ public class AppointmentDeskJspBean extends AbstractManageAppointmentDeskJspBean
         }
         operation.accept( listSlots );
         return redirectToManageAppointmentDesks( request );
+    }
+
+    /**
+     * Writes in the access log the opening or the closing of desks: the forms, the number of slots selected and the number changed
+     *
+     * @param strEventCode
+     *            the code of the event
+     * @param listSlot
+     *            the slots selected
+     * @param listUnchanged
+     *            the slots left unchanged
+     */
+    private void logDesks( String strEventCode, List<Slot> listSlot, List<Slot> listUnchanged )
+    {
+        String strForms = listSlot.stream( ).map( Slot::getIdForm ).distinct( ).sorted( ).map( String::valueOf ).collect( Collectors.joining( "," ) );
+        String strDays = listSlot.stream( ).map( Slot::getStartingDateTime ).filter( Objects::nonNull ).map( start -> start.toLocalDate( ).toString( ) ).distinct( ).sorted( )
+                .collect( Collectors.joining( "," ) );
+        logAdminBulkAction( AccessLoggerConstants.EVENT_TYPE_MODIFY, strEventCode, listSlot.size( ), listSlot.size( ) - listUnchanged.size( ), true,
+                Map.of( "id_form", strForms, "days", strDays ) );
     }
 
     /**
@@ -502,6 +533,9 @@ public class AppointmentDeskJspBean extends AbstractManageAppointmentDeskJspBean
         if ( populate( request, incrementSlot ) )
         {
             AppointmentDeskService.incrementMaxCapacity( incrementSlot );
+            logAdminAction( AccessLoggerConstants.EVENT_TYPE_MODIFY, "appointment.incrementMaxCapacity", Map.of( "id_form", incrementSlot.getIdForm( ), "places",
+                    incrementSlot.getIncrementingValue( ), "from", String.valueOf( incrementSlot.getStartingDate( ) ), "to",
+                    String.valueOf( incrementSlot.getEndingDate( ) ) ) );
         }
         else
         {
