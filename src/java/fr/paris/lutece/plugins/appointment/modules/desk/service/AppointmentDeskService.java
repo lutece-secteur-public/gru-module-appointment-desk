@@ -283,7 +283,8 @@ public class AppointmentDeskService
         }
         catch( SlotFullException e )
         {
-            LOGGER.info( "Desk not changed: {}", e.getMessage( ) );
+            // normal: the slot has all its desks already, or its places are taken; the screen tells it
+            LOGGER.debug( "Desk not changed: {}", e.getMessage( ) );
             return false;
         }
         for ( int nIdSlot : listChanged )
