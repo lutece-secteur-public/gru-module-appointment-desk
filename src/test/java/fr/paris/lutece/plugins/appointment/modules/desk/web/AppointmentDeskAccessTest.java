@@ -33,18 +33,35 @@
  */
 package fr.paris.lutece.plugins.appointment.modules.desk.web;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.LocalTime;
+import java.lang.reflect.Field;
+import java.util.List;
+import java.util.ArrayList;
 import java.sql.Date;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 
 import java.util.Map;
 
+import org.jboss.weld.proxy.WeldClientProxy;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import fr.paris.lutece.util.html.exception.LuteceFreemarkerException;
+import fr.paris.lutece.portal.web.cdi.mvc.Models;
+import fr.paris.lutece.portal.business.rbac.RBACHome;
+import fr.paris.lutece.portal.business.rbac.RBAC;
+import fr.paris.lutece.plugins.appointment.web.dto.AppointmentDTO;
+import fr.paris.lutece.plugins.appointment.service.AppointmentResourceIdService;
+import fr.paris.lutece.plugins.appointment.service.AppointmentService;
+import fr.paris.lutece.plugins.appointment.business.appointment.Appointment;
+import fr.paris.lutece.plugins.appointment.business.slot.Slot;
 import fr.paris.lutece.plugins.appointment.business.calendar.CalendarTemplate;
 import fr.paris.lutece.plugins.appointment.business.calendar.CalendarTemplateHome;
 import fr.paris.lutece.plugins.appointment.business.form.Form;
@@ -68,6 +85,7 @@ import jakarta.enterprise.inject.spi.CDI;
 public class AppointmentDeskAccessTest extends LuteceTestCase
 {
     private static final String ROLE_SUPER_ADMIN = "super_admin";
+    private static final String ROLE_DESK = "appointment_desk_access_test";
 
     private int _nIdForm = -1;
     private int _nIdFormDto = -1;
@@ -171,6 +189,101 @@ public class AppointmentDeskAccessTest extends LuteceTestCase
         icon.setMimeType( "image/png" );
         form.setIcon( icon );
         return FormService.createAppointmentForm( form );
+    }
+
+    /**
+     * The page keeps the places taken on the slots, and carries the users of the appointments only with the permission to view the appointments
+     */
+    @Test
+    public void testNamesNeedThePermissionToViewTheAppointments( ) throws Exception
+    {
+        _nIdFormDto = createFormWithTypicalWeek( null );
+        LocalDate day = LocalDate.now( ).plusDays( 3 );
+        Slot slot = new Slot( );
+        slot.setIdForm( _nIdFormDto );
+        slot.setMaxCapacity( 1 );
+        slot.setStartingDateTime( day.atTime( 9, 0 ) );
+        slot.setEndingDateTime( day.atTime( 9, 30 ) );
+        slot.setIsOpen( true );
+        slot.setNbRemainingPlaces( 1 );
+        slot.setNbPotentialRemainingPlaces( 1 );
+        slot.setIsSpecific( true );
+        slot = SlotService.saveSlot( slot );
+        AppointmentDTO appointment = new AppointmentDTO( );
+        appointment.setIdForm( _nIdFormDto );
+        appointment.addSlot( slot );
+        appointment.setEmail( "desk.access@test.fr" );
+        appointment.setFirstName( "Jean" );
+        appointment.setLastName( "Dupont" );
+        appointment.setStartingTime( LocalTime.of( 9, 0 ) );
+        appointment.setEndingTime( LocalTime.of( 9, 30 ) );
+        appointment.setNbBookedSeats( 1 );
+        int nIdAppointment = AppointmentService.saveAppointment( appointment );
+        try
+        {
+            Appointment shown = shownAppointment( day, AppointmentResourceIdService.PERMISSION_VIEW_FORM, AppointmentResourceIdService.PERMISSION_VIEW_APPOINTMENT );
+            assertEquals( "Dupont", shown.getUser( ).getLastName( ) );
+
+            Appointment busy = shownAppointment( day, AppointmentResourceIdService.PERMISSION_VIEW_FORM );
+            assertEquals( nIdAppointment, busy.getIdAppointment( ) );
+            assertEquals( shown.getNbPlaces( ), busy.getNbPlaces( ) );
+            assertEquals( List.of( slot.getIdSlot( ) ), busy.getSlot( ).stream( ).map( Slot::getIdSlot ).toList( ) );
+            assertEquals( shown.getAppointmentTakenSqlDate( ), busy.getAppointmentTakenSqlDate( ) );
+            assertFalse( List.of( "", "Dupont" ).contains( busy.getUser( ).getLastName( ) ), busy.getUser( ).getLastName( ) );
+            assertNull( busy.getUser( ).getFirstName( ) );
+            assertNull( busy.getUser( ).getEmail( ) );
+        }
+        finally
+        {
+            AppointmentService.deleteAppointment( nIdAppointment );
+        }
+    }
+
+    /**
+     * Displays the day for a user with the permissions, and gives the only appointment of the model
+     */
+    private Appointment shownAppointment( LocalDate day, String... permissions ) throws Exception
+    {
+        List<Integer> listIdRbac = new ArrayList<>( );
+        for ( String strPermission : permissions )
+        {
+            RBAC rbac = new RBAC( );
+            rbac.setRoleKey( ROLE_DESK );
+            rbac.setResourceTypeKey( AppointmentFormDTO.RESOURCE_TYPE );
+            rbac.setResourceId( String.valueOf( _nIdFormDto ) );
+            rbac.setPermissionKey( strPermission );
+            listIdRbac.add( RBACHome.create( rbac ).getRBACId( ) );
+        }
+        try
+        {
+            AdminUser user = new AdminUser( );
+            user.setRoles( Map.of( ROLE_DESK, new RBACRole( ROLE_DESK, ROLE_DESK ) ) );
+            MockHttpServletRequest request = new MockHttpServletRequest( );
+            AdminUserUtils.registerAdminUserWithRight( request, user, AppointmentFormJspBean.RIGHT_MANAGEAPPOINTMENTFORM );
+            AppointmentDeskJspBean instance = CDI.current( ).select( AppointmentDeskJspBean.class ).get( );
+            instance.init( request, AppointmentFormJspBean.RIGHT_MANAGEAPPOINTMENTFORM );
+            request.addParameter( "id_form", String.valueOf( _nIdFormDto ) );
+            request.addParameter( "day", day.toString( ) );
+            try
+            {
+                instance.getManageAppointmentDesks( request );
+            }
+            catch( LuteceFreemarkerException e )
+            {
+                // The admin macros are not loaded by the tests
+            }
+            Field field = AppointmentDeskJspBean.class.getDeclaredField( "_models" );
+            field.setAccessible( true );
+            Models models = (Models) field.get( ( (WeldClientProxy) instance ).getMetadata( ).getContextualInstance( ) );
+            assertEquals( permissions.length == 2, models.get( "rightView" ) );
+            List<?> listAppointments = (List<?>) models.get( "list_appointment" );
+            assertEquals( 1, listAppointments.size( ) );
+            return (Appointment) listAppointments.get( 0 );
+        }
+        finally
+        {
+            listIdRbac.forEach( RBACHome::remove );
+        }
     }
 
     private void assertRefused( AdminUser user ) throws Exception

@@ -175,6 +175,26 @@ public class AppointmentDeskTemplatesRenderTest extends LuteceTestCase
     }
 
     /**
+     * The appointments have a link to their page only for a user who can open it
+     *
+     * @throws Exception
+     *             if the rendering fails
+     */
+    @Test
+    public void testLinkToTheAppointments( ) throws Exception
+    {
+        Map<String, Object> model = model( );
+        model.put( "rightView", true );
+        assertTrue( render( TEMPLATE_MANAGE_DESKS, model ).contains( "view=viewAppointment" ) );
+
+        model.put( "rightView", false );
+        String strHtml = render( TEMPLATE_MANAGE_DESKS, model );
+        assertFalse( strHtml.contains( "view=viewAppointment" ), strHtml );
+        assertTrue( strHtml.contains( "const appUrlDetail = '';" ), strHtml );
+        assertTrue( strHtml.contains( "\"id\":5678" ), "the place taken stays on the page" );
+    }
+
+    /**
      * The values written in the script are escaped for JavaScript, not for HTML: a quote cannot end the string, the
      * script element cannot be closed, and no entity is left in the data. The numbers are written without grouping, the
      * messages through i18n(). The open and close forms post the token of the page.

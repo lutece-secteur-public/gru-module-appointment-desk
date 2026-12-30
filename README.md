@@ -47,6 +47,8 @@ The Day view provides daily navigation and actions to manage slots and capacity 
 
 Permissions are enforced via RBAC (at least `AppointmentFormJspBean.RIGHT_MANAGEAPPOINTMENTFORM` ) for actions like opening/closing slots, adding comments, or increasing capacity.
 
+The permission "View a form" opens the day view. The names of the users and the link to their appointment also need the permission "View an appointment" on the form: without it, a place taken is shown as busy.
+
 
 [Maven documentation and reports](https://dev.lutece.paris.fr/plugins/module-appointment-desk/)
 

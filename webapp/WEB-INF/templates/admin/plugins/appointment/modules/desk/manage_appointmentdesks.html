@@ -127,7 +127,7 @@ document.addEventListener('DOMContentLoaded', function() {
 	const locale = '${(language!)?js_string?no_esc}';
 	const isMultiSlot = ${appointmentForm.isMultislotAppointment!?c};
 	const activateEditMode = <#if activateEditMode>true<#else>false</#if>;
-	const appUrlDetail = 'jsp/admin/plugins/appointment/ManageAppointments.jsp?view=viewAppointment&id_form=' + idForm + '&id_appointment=';
+	const appUrlDetail = <#if rightView!false>'jsp/admin/plugins/appointment/ManageAppointments.jsp?view=viewAppointment&id_form=' + idForm + '&id_appointment='<#else>''</#if>;
 	const navUrl = 'jsp/admin/plugins/appointment/modules/desk/ManageAppointmentDesks.jsp';
 
 	/* Build resources: 1 per desk + 1 surbook */
@@ -199,7 +199,7 @@ document.addEventListener('DOMContentLoaded', function() {
 						resourceIds: [deskId],
 						title: app.lastName + ' ' + app.firstName + (app.places > 1 ? ' (' + app.places + ')' : ''),
 						color: 'var(--bs-primary, #0d6efd)',
-						extendedProps: { appId: app.id, url: appUrlDetail + app.id }
+						extendedProps: { appId: app.id, url: appUrlDetail ? appUrlDetail + app.id : '' }
 					});
 				});
 				assigned = true;
@@ -215,7 +215,7 @@ document.addEventListener('DOMContentLoaded', function() {
 					resourceIds: ['surbook'],
 					title: app.lastName + ' ' + app.firstName,
 					color: 'var(--bs-danger, #dc3545)',
-					extendedProps: { appId: app.id, url: appUrlDetail + app.id }
+					extendedProps: { appId: app.id, url: appUrlDetail ? appUrlDetail + app.id : '' }
 				});
 			});
 		}

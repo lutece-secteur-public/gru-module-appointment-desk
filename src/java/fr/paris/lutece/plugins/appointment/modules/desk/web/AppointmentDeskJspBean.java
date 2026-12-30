@@ -140,6 +140,8 @@ public class AppointmentDeskJspBean extends AbstractManageAppointmentDeskJspBean
     private static final String MARK_LIST_COMMENTS = "list_comments";
     private static final String MARK_LIST_SLOT = "list_slot";
     private static final String MARK_LIST_APPOINTMENT = "list_appointment";
+    private static final String MARK_RIGHT_VIEW = "rightView";
+    private static final String MESSAGE_BUSY = "module.appointment.desk.label.busy";
     private static final String MARK_LIST_TYPE = "list_types";
     private static final String MARK_FORM = "appointmentForm";
     private static final String MARK_ACTIVATE_EDIT_MODE = "activateEditMode";
@@ -197,7 +199,7 @@ public class AppointmentDeskJspBean extends AbstractManageAppointmentDeskJspBean
             return redirect( request, AppointmentFormJspBean.getURLManageAppointmentForms( request ) );
         }
         User user = getUser( );
-        // The day shows the appointments of the form: the same access as its calendar
+        // The day shows the desks and the slots of the form: the same access as its calendar
         if ( !RBACService.isAuthorized( AppointmentFormDTO.RESOURCE_TYPE, strIdForm, AppointmentResourceIdService.PERMISSION_VIEW_FORM, user )
                 || !AdminWorkgroupService.isAuthorized( form, user ) )
         {
@@ -256,7 +258,10 @@ public class AppointmentDeskJspBean extends AbstractManageAppointmentDeskJspBean
         _models.put( MARK_LIST_COMMENTS, listComment );
         _models.put( PARAMETER_NUMB_DESK, appointmentDesk );
         _models.put( MARK_LIST_SLOT, listSlot );
-        _models.put( MARK_LIST_APPOINTMENT, listAppt );
+        boolean bRightView = RBACService.isAuthorized( AppointmentFormDTO.RESOURCE_TYPE, strIdForm, AppointmentResourceIdService.PERMISSION_VIEW_APPOINTMENT,
+                user );
+        _models.put( MARK_RIGHT_VIEW, bRightView );
+        _models.put( MARK_LIST_APPOINTMENT, bRightView ? listAppt : getBusyPlaces( listAppt ) );
         _models.put( MARK_LOCALE, getLocale( ) );
         _models.put( MARK_DATE_DAY, strDayDate );
         _models.put( MARK_ID_FORM, nIdForm );
@@ -273,6 +278,28 @@ public class AppointmentDeskJspBean extends AbstractManageAppointmentDeskJspBean
         _models.put( MARK_PLANNED_CAPACITY, AppointmentDeskService.getPlannedCapacity( nIdForm, dateDay ) );
 
         return getPage( PROPERTY_PAGE_TITLE_MANAGE_APPOINTMENTDESKS, TEMPLATE_MANAGE_APPOINTMENTDESKS );
+    }
+
+    /**
+     * Get the places taken by the appointments, with a common label: what the page needs to show which desks are busy
+     *
+     * @param listAppointment
+     *            the appointments of the day
+     * @return new appointments with the id, the slots, the number of places and the date used to sort them only
+     */
+    private List<Appointment> getBusyPlaces( List<Appointment> listAppointment )
+    {
+        fr.paris.lutece.plugins.appointment.business.user.User userBusy = new fr.paris.lutece.plugins.appointment.business.user.User( );
+        userBusy.setLastName( I18nService.getLocalizedString( MESSAGE_BUSY, getLocale( ) ) );
+        return listAppointment.stream( ).map( appointment -> {
+            Appointment busyPlaces = new Appointment( );
+            busyPlaces.setIdAppointment( appointment.getIdAppointment( ) );
+            busyPlaces.setSlot( appointment.getSlot( ) );
+            busyPlaces.setNbPlaces( appointment.getNbPlaces( ) );
+            busyPlaces.setDateAppointmentTaken( appointment.getDateAppointmentTaken( ) );
+            busyPlaces.setUser( userBusy );
+            return busyPlaces;
+        } ).collect( Collectors.toList( ) );
     }
 
     /**
